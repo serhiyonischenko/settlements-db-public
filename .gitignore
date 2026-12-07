@@ -1,0 +1,24 @@
+# Секреты: пароли, токены, строки подключения — только здесь, в git не попадают
+.env
+.env.*
+!.env.example
+pgpass.conf
+*.pgpass
+
+# Копии базы и выгрузки (хранятся локально и на Google Диске, не в git)
+*.dump
+*.backup
+backup/*.log
+*.xlsx
+# шаблоны без данных (только заголовки) — в git
+!docs/templates/*.xlsx
+*.csv.tmp
+
+# Служебное
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
