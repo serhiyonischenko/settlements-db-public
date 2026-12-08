@@ -37,8 +37,8 @@ flowchart LR
 
 ## Engineering highlights
 
-- **Business logic in the database:** 12 schema migrations, views (`v_invoices`, `v_to_pay`, `v_supplier_balance`) and PL/pgSQL functions. See [`db/schema.sql`](db/schema.sql).
-- **FIFO payment allocation:** payments without an invoice reference cover the oldest invoices first ([`012_to_pay_fifo.sql`](db/migrations/012_to_pay_fifo.sql)); returns are netted against invoices ([`008_split_returns.sql`](db/migrations/008_split_returns.sql)).
+- **Business logic in the database:** 13 schema migrations, views (`v_invoices`, `v_to_pay`, `v_supplier_balance`) and PL/pgSQL functions. See [`db/schema.sql`](db/schema.sql).
+- **FIFO payment allocation:** payments without an invoice reference cover the oldest invoices first ([`012_to_pay_fifo.sql`](db/migrations/012_to_pay_fifo.sql)); returns are netted against invoices of the same delivery day first, otherwise the next unpaid one ([`008_split_returns.sql`](db/migrations/008_split_returns.sql), [`013_returns_same_day.sql`](db/migrations/013_returns_same_day.sql)).
 - **Rules as data:** the AI's working rules live in the `rules` table (scope: general / supplier / store). Rules are switched off, never deleted; security rules are `locked` and editable only by the admin role. Behaviour changes without a code deploy.
 - **Security by design:**
   - three DB roles: `claude_rw` (read/write, **no DELETE/TRUNCATE/DROP**), `viewer_ro`, `owner_ro` (read-only);
@@ -80,7 +80,7 @@ Example output on the demo data:
 
 | Path | What it is |
 |---|---|
-| `db/migrations/` | Schema migrations 001–012 (tables, views, functions, privileges) |
+| `db/migrations/` | Schema migrations 001–013 (tables, views, functions, privileges) |
 | `db/schema.sql` | Full schema as the result of all migrations |
 | `db/seed/001_demo_seed.sql` | Fictional demo data and sample rules |
 | `owner_mcp/` | Read-only MCP server for the store owner (FastMCP, Google OAuth) |

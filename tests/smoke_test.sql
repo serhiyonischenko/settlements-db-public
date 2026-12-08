@@ -292,7 +292,8 @@ BEGIN
              (s_f, current_date - 6, current_date - 6, 'T-F2', 'м2', 200),
              (s_f, current_date - 5, current_date - 4, 'T-F3', 'м1', 300),   -- дата прихода решает
              (s_f, current_date - 4, NULL,             'T-F4', 'м2', 120);
-      -- с миграции 008 возврат вычитается из ближайшей накладной (T-F4, та же дата)
+      -- с миграции 008 возврат вычитается из ближайшей накладной (T-F4, та же дата);
+      -- с 013 — из накладной того же дня прихода, в назначении «за вирахуванням повернення»
       IF EXISTS (SELECT 1 FROM schema_migrations WHERE version = '008_split_returns') THEN
         INSERT INTO invoices (supplier_id, invoice_date, number, shop, total, doc_type)
         VALUES (s_f, current_date - 4, 'T-FR', 'м2', 20, 'возврат') RETURNING id INTO f_ret;
@@ -312,6 +313,8 @@ BEGIN
        WHERE supplier_id = s_f AND delivery_date = current_date - 4;
       IF p.invoices <> 2 OR p.amount <> (CASE WHEN f_ret IS NULL THEN 420 ELSE 400 END)
          OR p.purpose NOT LIKE (CASE WHEN f_ret IS NULL THEN '%№T-F3 від%№T-F4 від%'
+                                    WHEN EXISTS (SELECT 1 FROM schema_migrations WHERE version = '013_returns_same_day')
+                                    THEN 'Оплата за пиво згідно накладних №T-F3, №T-F4 (за вирахуванням повернення №T-FR на 20,00 грн), у т.ч.%'
                                     ELSE 'Оплата за пиво згідно накладних №T-F3, №T-F4, у т.ч.%' END) THEN
         RAISE EXCEPTION 'FAIL: fn_payment_split, BeerF вторая поставка: %', row_to_json(p);
       END IF;
