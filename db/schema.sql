@@ -1,5 +1,5 @@
 -- =====================================================================
--- schema.sql — АКТУАЛЬНАЯ схема базы (сумма всех миграций, сейчас: 001_init, 002_rules, 003_viewer, 004_taxes, 005_received_date, 006_payment_audit, 007_payment_split, 008_split_returns, 009_counterparties_1c, 010_due_from_received, 011_pay_fixed, 012_to_pay_fifo).
+-- schema.sql — АКТУАЛЬНАЯ схема базы (сумма всех миграций, сейчас: 001_init, 002_rules, 003_viewer, 004_taxes, 005_received_date, 006_payment_audit, 007_payment_split, 008_split_returns, 009_counterparties_1c, 010_due_from_received, 011_pay_fixed, 012_to_pay_fifo, 013_returns_same_day).
 -- Справочный файл: чтобы понять структуру, читать его.
 -- Менять базу только миграциями db/migrations/NNN_*.sql; после каждой миграции
 -- этот файл обновляется, чтобы совпадать со схемой после всех миграций.
@@ -1241,13 +1241,20 @@ LANGUAGE sql STABLE AS $$
      WHERE r.doc_type = 'возврат' AND r.pay_type = 'долг'
        AND r.applied_to_invoice_id IS NULL AND r.total > 0
   ), pick AS (
-    -- ближайшая по дате поставки накладная из списка, которая вмещает возврат
+    -- 013 (Owner 08.12.2026): возврат вычитается из накладной ТОГО ЖЕ дня прихода,
+    -- если она есть в списке к оплате и вмещает возврат; иначе — из следующей
+    -- неоплаченной накладной (поставка позже возврата, по порядку дат); такой нет —
+    -- из ближайшей более ранней. О «не своём дне» fn_payment_split пишет в note.
     SELECT DISTINCT ON (r.id) r.id AS return_id, r.number AS return_number, r.total AS return_total,
            l.invoice_id
       FROM ret r
       JOIN l ON l.supplier_id = r.supplier_id AND l.balance >= r.total - 0.005
             AND NOT l.fixed      -- фиксированная сумма: возвраты уже уменьшили долг (011)
-     ORDER BY r.id, abs(l.delivery_date - r.rdate), l.delivery_date DESC, l.invoice_id DESC
+     ORDER BY r.id,
+              (l.delivery_date = r.rdate) DESC,
+              (l.delivery_date > r.rdate) DESC,
+              CASE WHEN l.delivery_date > r.rdate THEN l.delivery_date END ASC,
+              l.delivery_date DESC, l.invoice_id DESC
   ), rsum AS (
     SELECT p.invoice_id,
            sum(p.return_total) AS returns_deducted,
@@ -1316,6 +1323,9 @@ LANGUAGE sql STABLE AS $$
     SELECT l.*, vi.is_opening, s.goods_group, s.vat_payer,
            (l.due_date IS NULL AND s.pay_fixed_amount IS NOT NULL) AS fixed,   -- одна платёжка (011)
            sb.debt AS supplier_debt,
+           EXISTS (SELECT 1 FROM v_invoices rr
+                    WHERE rr.id = ANY (l.return_ids)
+                      AND coalesce(rr.received_date, rr.invoice_date) <> l.delivery_date) AS ret_other_day,   -- 013
            EXISTS (SELECT 1 FROM rules r
                     WHERE r.active AND r.supplier_id = l.supplier_id
                       AND r.title = 'Назначение платежа') AS own_format
@@ -1343,6 +1353,7 @@ LANGUAGE sql STABLE AS $$
            bool_or(pl.own_format) AS own_format,
            bool_or(pl.is_opening) AS has_opening,
            bool_or(pl.fixed) AS fixed,
+           bool_or(pl.ret_other_day) AS ret_other_day,                                                   -- 013
            min(pl.supplier_debt) AS supplier_debt,
            count(*) FILTER (WHERE NOT pl.partial AND NOT pl.is_opening) AS n_full,
            string_agg('№' || pl.number, ', ' ORDER BY pl.invoice_date, pl.number)
@@ -1359,7 +1370,13 @@ LANGUAGE sql STABLE AS $$
            CASE WHEN g.vat_payer THEN round(g.amount * 20 / 120, 2) END AS vat,
            CASE WHEN g.vat_payer
                 THEN 'у т.ч. ПДВ 20% ' || replace(to_char(round(g.amount * 20 / 120, 2), 'FM999999990.00'), '.', ',') || ' грн'
-                ELSE 'без ПДВ' END AS vat_txt
+                ELSE 'без ПДВ' END AS vat_txt,
+           -- 013: в назначении — какие возвраты вычтены (Owner 08.12.2026)
+           CASE WHEN g.returns_deducted > 0.005 AND NOT g.fixed THEN
+             ' (за вирахуванням повернен' || CASE WHEN position(', ' in g.return_numbers) > 0 THEN 'ь' ELSE 'ня' END
+             || ' №' || replace(g.return_numbers, ', ', ', №') || ' на '
+             || replace(to_char(g.returns_deducted, 'FM999999990.00'), '.', ',') || ' грн)'
+           ELSE '' END AS ret_txt
       FROM g
   ), txt AS (
     SELECT p.*,
@@ -1371,7 +1388,7 @@ LANGUAGE sql STABLE AS $$
            'Оплата за ' || p.goods_group || ' ' || concat_ws('; ',
              CASE WHEN p.n_full > 0 THEN
                'згідно накладн' || CASE WHEN p.n_full = 1 THEN 'ої ' ELSE 'их ' END || p.list_full END,
-             p.list_partial, p.list_opening) || ', ' || p.vat_txt
+             p.list_partial, p.list_opening) || p.ret_txt || ', ' || p.vat_txt
            END AS purpose_full
       FROM p
   ), fin AS (
@@ -1392,6 +1409,8 @@ LANGUAGE sql STABLE AS $$
              CASE WHEN f.returns_deducted > 0.005 THEN
                'Вычтены возвраты ' || f.return_numbers || ' на ' || f.returns_deducted
                || ': при записи платежа привязать их к накладным (return_ids в fn_payment_split_lines)' END,
+             CASE WHEN f.ret_other_day THEN
+               'Возврат ' || f.return_numbers || ' вычтен НЕ из накладной своего дня прихода (её нет в оплате сегодня или она меньше возврата): сказать заказчику' END,
              CASE WHEN f.fixed THEN
                'Фиксированная сумма одной платёжкой (правило «Оплата фиксированной суммой»): платёж записать ОДНОЙ строкой без накладной (invoice_id пусто), долг после оплаты '
                || (f.supplier_debt - f.amount) END,
@@ -1550,5 +1569,6 @@ COMMENT ON COLUMN suppliers.pay_fixed_amount IS
   'Фиксированная сумма одной платёжки (только без отсрочки): при долге ≥ pay_threshold платить её, не больше долга (011)';
 INSERT INTO schema_migrations (version) VALUES ('011_pay_fixed');          -- функции выше уже с фиксированной суммой
 INSERT INTO schema_migrations (version) VALUES ('012_to_pay_fifo');        -- v_to_pay выше уже с покрытием самых старых накладных
+INSERT INTO schema_migrations (version) VALUES ('013_returns_same_day');   -- возвраты: к накладной своего дня прихода, в назначении «за вирахуванням»
 
 COMMIT;
