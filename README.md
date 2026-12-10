@@ -89,4 +89,4 @@ Example output on the demo data:
 
 ## About
 
-Built by [Serhiy Onischenko](https://github.com/serhiyonischenko) — Junior Data Analyst with 14 years of running a retail business. The system was designed together with Claude: requirements → migrations → tests → pull requests.
+Built by [Serhiy Onischenko](https://github.com/serhiyonischenko) — Junior Data Analyst with 13 years of running a retail business. The system was designed together with Claude: requirements → migrations → tests → pull requests.
