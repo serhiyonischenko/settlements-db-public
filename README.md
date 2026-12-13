@@ -24,7 +24,7 @@ flowchart LR
   C --> K[Entry check<br/>fn_check]
   K --> D[Payment audit<br/>fn_payment_audit]
   D --> E[Payment split<br/>fn_payment_split]
-  E --> F[Payment orders<br/>Privat24]
+  E -- via MCP --> F[Payment orders<br/>Privat24]
   F -- paid payments return via MCP --> C
   E --> G[Invoices and payment documents<br/>for accounting software]
   E --> L[Control sheet<br/>for manual reconciliation]
@@ -40,7 +40,7 @@ flowchart LR
 4. **`fn_payment_audit`**, the supervisor, runs before every payment run. It reconciles invoices due with each supplier's debt, prints a total and a per-supplier breakdown with a status, and flags mismatches (returns, overpayments, payments without an invoice). It does not block payments, but the list is not approved until a mismatch is explained. Every number comes from SQL, not from the model.
 5. **`fn_payment_split`** builds one payment per supplier per delivery date, with invoice numbers and VAT in the payment purpose.
 6. Code then generates every output file:
-   - payment orders for Privat24, which the owner signs;
+   - payment orders for Privat24 (sent through MCP), which the owner signs;
    - invoices and payment documents for the accounting software;
    - a control sheet for the person who reconciles the data with the accounting system;
    - daily tax invoices for M.E.Doc, built from cash-register sales.
