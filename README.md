@@ -19,31 +19,31 @@ A system I built and run in production for two grocery stores in Ukraine: **Clau
 
 ```mermaid
 flowchart LR
-  A[Invoice photos] --> M[Claude + MCP server]
+  A[Invoice photos] --> M[Claude + MCP server<br/>DBHub, local, Claude Desktop]
   R[Cash register sales] --> M
-  M <-->|data in, files out| D[(PostgreSQL<br/>fn_check · fn_payment_audit · calculation · rules)]
+  M <-->|invoice data, paid payments / split, purposes, amounts / rules| D[(PostgreSQL<br/>fn_check · fn_payment_audit · fn_payment_split · rules)]
   M -->|payment orders| P[Privat24]
   P -->|paid payments| M
   M -->|invoice files, payment documents| U[Accounting software]
   M -->|daily control sheet| C[Control sheet]
   M -->|tax invoices| E[M.E.Doc]
-  D -. read-only MCP, role owner_ro .-> J[Owner's Claude:<br/>questions & analytics]
+  D -->|SELECT only, role owner_ro| O[Owner's MCP server<br/>FastMCP + Google OAuth]
+  O --> PH[Owner's phone:<br/>questions about debts and payments]
 ```
 
-**The AI enters the data; the database does the math and the checks; the owner moves files through the MCP server and signs.** The MCP server is the hub: the database never talks to Privat24, the accounting software or M.E.Doc directly.
+**The AI enters the data; the database calculates and checks; the owner moves files through the MCP server and signs.** The MCP server is the hub: the database never talks to Privat24, the accounting software or M.E.Doc directly, and Claude never calculates debts, due dates or payments.
 
-1. The owner photographs a supplier invoice and gives it to Claude. Claude enters the data into the database through the MCP server (role `claude_rw`, least privilege). It does not calculate anything.
+1. The owner photographs a supplier invoice and gives it to Claude. Claude enters the data into the database through the MCP server (role `claude_rw`, least privilege).
 2. Inside the database:
-   - **`fn_check`** (production only, not in this public copy) looks for the AI's entry mistakes: duplicates, wrong sums, a missed "do not pay" flag, unlinked returns;
+   - **`fn_check`** (production only, not in this public copy) looks for the AI's entry mistakes in invoices and the day's payment orders: duplicates, wrong sums, a missed "do not pay" flag, unlinked returns;
    - **`fn_payment_audit`**, the supervisor, runs before every payment run. It reconciles invoices due with each supplier's debt, prints a total and a per-supplier breakdown with a status, and flags mismatches (returns, overpayments, payments without an invoice). It does not block payments, but the list is not approved until a mismatch is explained;
-   - SQL views and **`fn_payment_split`** compute balances, due dates and one payment per supplier per delivery date, with invoice numbers and VAT in the payment purpose.
+   - SQL views and **`fn_payment_split`** calculate balances, due dates, the payment split, payment purposes and amounts (one payment per supplier per delivery date, with invoice numbers and VAT in the purpose).
    Every number comes from SQL, not from the model.
-3. The database generates payment orders. They go to the owner through the MCP server, and the owner sends them to Privat24.
-4. Paid payments from Privat24 are passed back through the MCP server and recorded in the database (`bank_tx_id` is unique, so a payment cannot be loaded twice). The database then generates payment documents for the accounting software, and the owner takes them from the MCP server.
-5. On request, the database also generates invoice files from the invoice data, ready to be imported into the accounting software.
-6. A daily control sheet is built from the invoices and the registered payments, for the person who reconciles the data with the accounting system.
-7. Cash-register sales go to Claude, which builds the daily tax invoices for M.E.Doc using the rules stored in the database.
-8. The owner can ask questions through a **read-only MCP server** (`owner_mcp/`, FastMCP + Google OAuth + e-mail whitelist).
+3. Claude takes the calculated figures and builds the `xlsx` / `ods` files by the rules stored in the database: payment orders for Privat24, payment documents and invoice files for the accounting software, and the daily control sheet. It hands them to the owner, who sends them on.
+4. The owner signs the payment orders in Privat24. Paid payments come back through the MCP server and are recorded in the database (`bank_tx_id` is unique, so a payment cannot be loaded twice).
+5. The control sheet is a daily summary for the person who reconciles the data with the accounting system.
+6. Cash-register sales go to Claude, which builds the daily tax invoices for M.E.Doc using the rules stored in the database.
+7. The owner's phone talks to a **read-only MCP server** (`owner_mcp/`, FastMCP + Google OAuth + e-mail whitelist) that uses a separate `SELECT`-only database role: it answers questions about debts and payments and cannot change anything.
 
 ## Engineering highlights
 
