@@ -25,7 +25,7 @@ flowchart LR
   K --> D[Payment audit<br/>fn_payment_audit]
   D --> E[Payment split<br/>fn_payment_split]
   E --> F[Payment orders<br/>Privat24]
-  F -- paid payments return --> C
+  F -- paid payments return via MCP --> C
   E --> G[Invoices and payment documents<br/>for accounting software]
   E --> L[Control sheet<br/>for manual reconciliation]
   H[Cash register sales] --> I[Tax invoices<br/>M.E.Doc]
@@ -44,7 +44,9 @@ flowchart LR
    - invoices and payment documents for the accounting software;
    - a control sheet for the person who reconciles the data with the accounting system;
    - daily tax invoices for M.E.Doc, built from cash-register sales.
-7. Paid payments come back from Privat24 and are recorded in the database (`bank_tx_id` is unique, so a payment cannot be loaded twice).
+
+   These outputs are not connected to each other: they are linked only through the database and MCP.
+7. Paid payments come back from Privat24 through MCP and are recorded in the database (`bank_tx_id` is unique, so a payment cannot be loaded twice).
 8. The owner can ask questions through a **read-only MCP server** (`owner_mcp/`, FastMCP + Google OAuth + e-mail whitelist).
 
 ## Engineering highlights
