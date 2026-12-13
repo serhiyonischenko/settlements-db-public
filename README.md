@@ -19,21 +19,31 @@ A system I built and run in production for two grocery stores in Ukraine: **Clau
 
 ```mermaid
 flowchart LR
-  A[Invoice photo] --> B[Claude]
-  B -- MCP, role claude_rw --> C[(PostgreSQL)]
-  C --> D[Payment audit<br/>fn_payment_audit]
-  D --> E[Payment split<br/>fn_payment_split]
-  E --> F[Bank payments file<br/>Privat24]
-  C --> G[Files for 1C]
-  H[Cash register sales] --> I[Tax invoices<br/>M.E.Doc]
-  C -- MCP read-only, role owner_ro --> J[Owner's Claude:<br/>questions & analytics]
+  A[Invoice photos] --> M[Claude + MCP server<br/>DBHub, local, Claude Desktop]
+  R[Cash register sales] --> M
+  M <-->|invoice data, paid payments / split, purposes, amounts / rules| D[(PostgreSQL<br/>fn_check · fn_payment_audit · fn_payment_split · rules)]
+  M -->|payment orders| P[Privat24]
+  P -->|paid payments| M
+  M -->|invoice files, payment documents| U[Accounting software]
+  M -->|daily control sheet| C[Control sheet]
+  M -->|tax invoices| E[M.E.Doc]
+  D -->|SELECT only, role owner_ro| O[Owner's MCP server<br/>FastMCP + Google OAuth]
+  O --> PH[Owner's phone:<br/>questions about debts and payments]
 ```
 
-1. Claude reads an invoice photo, validates it (sums, VAT, duplicates) and writes it with its own least-privilege role.
-2. SQL views and functions compute balances, due dates and what must be paid today.
-3. **`fn_payment_audit`** checks the proposed payments before anything is sent to the bank: every number in the answer comes from SQL, not from the model.
-4. **`fn_payment_split`** builds one payment per supplier per delivery date, with invoice numbers and VAT in the payment purpose.
-5. The owner can ask questions through a **read-only MCP server** (`owner_mcp/`, FastMCP + Google OAuth + e-mail whitelist).
+**The AI enters the data; the database calculates and checks; the owner moves files through the MCP server and signs.** The MCP server is the hub: the database never talks to Privat24, the accounting software or M.E.Doc directly, and Claude never calculates debts, due dates or payments.
+
+1. The owner photographs a supplier invoice and gives it to Claude. Claude enters the data into the database through the MCP server (role `claude_rw`, least privilege).
+2. Inside the database:
+   - **`fn_check`** (production only, not in this public copy) looks for the AI's entry mistakes in invoices and the day's payment orders: duplicates, wrong sums, a missed "do not pay" flag, unlinked returns;
+   - **`fn_payment_audit`**, the supervisor, runs before every payment run. It reconciles invoices due with each supplier's debt, prints a total and a per-supplier breakdown with a status, and flags mismatches (returns, overpayments, payments without an invoice). It does not block payments, but the list is not approved until a mismatch is explained;
+   - SQL views and **`fn_payment_split`** calculate balances, due dates, the payment split, payment purposes and amounts (one payment per supplier per delivery date, with invoice numbers and VAT in the purpose).
+   Every number comes from SQL, not from the model.
+3. Claude takes the calculated figures and builds the `xlsx` / `ods` files by the rules stored in the database: payment orders for Privat24, payment documents and invoice files for the accounting software, and the daily control sheet. It hands them to the owner, who sends them on.
+4. The owner signs the payment orders in Privat24. Paid payments come back through the MCP server and are recorded in the database (`bank_tx_id` is unique, so a payment cannot be loaded twice).
+5. The control sheet is a daily summary for the person who reconciles the data with the accounting system.
+6. Cash-register sales go to Claude, which builds the daily tax invoices for M.E.Doc using the rules stored in the database.
+7. The owner's phone talks to a **read-only MCP server** (`owner_mcp/`, FastMCP + Google OAuth + e-mail whitelist) that uses a separate `SELECT`-only database role: it answers questions about debts and payments and cannot change anything.
 
 ## Engineering highlights
 
