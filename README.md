@@ -21,19 +21,31 @@ A system I built and run in production for two grocery stores in Ukraine: **Clau
 flowchart LR
   A[Invoice photo] --> B[Claude]
   B -- MCP, role claude_rw --> C[(PostgreSQL)]
-  C --> D[Payment audit<br/>fn_payment_audit]
+  C --> K[Entry check<br/>fn_check]
+  K --> D[Payment audit<br/>fn_payment_audit]
   D --> E[Payment split<br/>fn_payment_split]
-  E --> F[Bank payments file<br/>Privat24]
-  C --> G[Files for 1C]
+  E --> F[Payment orders<br/>Privat24]
+  F -- paid payments return --> C
+  E --> G[Invoices and payment documents<br/>for accounting software]
+  E --> L[Control sheet<br/>for manual reconciliation]
   H[Cash register sales] --> I[Tax invoices<br/>M.E.Doc]
   C -- MCP read-only, role owner_ro --> J[Owner's Claude:<br/>questions & analytics]
 ```
 
-1. Claude reads an invoice photo, validates it (sums, VAT, duplicates) and writes it with its own least-privilege role.
-2. SQL views and functions compute balances, due dates and what must be paid today.
-3. **`fn_payment_audit`** checks the proposed payments before anything is sent to the bank: every number in the answer comes from SQL, not from the model.
-4. **`fn_payment_split`** builds one payment per supplier per delivery date, with invoice numbers and VAT in the payment purpose.
-5. The owner can ask questions through a **read-only MCP server** (`owner_mcp/`, FastMCP + Google OAuth + e-mail whitelist).
+**The AI enters the data; code does the math and the checks; a person signs.**
+
+1. Claude reads an invoice photo and writes it with its own least-privilege role. It does not calculate anything.
+2. **`fn_check`** (production only, not in this public copy) looks for the AI's entry mistakes: duplicates, wrong sums, a missed "do not pay" flag, unlinked returns.
+3. SQL views and functions compute balances, due dates and what must be paid today.
+4. **`fn_payment_audit`**, the supervisor, runs before every payment run. It reconciles invoices due with each supplier's debt, prints a total and a per-supplier breakdown with a status, and flags mismatches (returns, overpayments, payments without an invoice). It does not block payments, but the list is not approved until a mismatch is explained. Every number comes from SQL, not from the model.
+5. **`fn_payment_split`** builds one payment per supplier per delivery date, with invoice numbers and VAT in the payment purpose.
+6. Code then generates every output file:
+   - payment orders for Privat24, which the owner signs;
+   - invoices and payment documents for the accounting software;
+   - a control sheet for the person who reconciles the data with the accounting system;
+   - daily tax invoices for M.E.Doc, built from cash-register sales.
+7. Paid payments come back from Privat24 and are recorded in the database (`bank_tx_id` is unique, so a payment cannot be loaded twice).
+8. The owner can ask questions through a **read-only MCP server** (`owner_mcp/`, FastMCP + Google OAuth + e-mail whitelist).
 
 ## Engineering highlights
 
